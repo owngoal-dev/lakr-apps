@@ -1,0 +1,12 @@
+.repo-build.*
+_site/
+downloads/
+build/
+dist/
+*.deb
+*.ipa
+*.xcarchive
+*.png
+__pycache__/
+*.pyc
+.DS_Store

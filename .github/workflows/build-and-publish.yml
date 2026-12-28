@@ -1,0 +1,302 @@
+name: Build and Publish Apps
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      app:
+        description: "App id from apps.json, or 'all'"
+        required: false
+        default: "all"
+        type: string
+      ref:
+        description: "Optional upstream git ref override (only when targeting a single app)"
+        required: false
+        default: ""
+        type: string
+      force:
+        description: "Force rebuild even if upstream SHA and scripts have not changed"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: lakr-apps-pipeline
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.detect.outputs.matrix }}
+      has_changes: ${{ steps.detect.outputs.has_changes }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detect upstream or pipeline changes
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          args=(--manifest apps.json --target-app "${{ inputs.app || 'all' }}" --github-output "$GITHUB_OUTPUT")
+          if [[ -n "${{ inputs.ref }}" ]]; then
+            args+=(--ref-override "${{ inputs.ref }}")
+          fi
+          if [[ "${{ inputs.force }}" == "true" ]]; then
+            args+=(--force)
+          fi
+          python3 scripts/detect-updates.py "${args[@]}"
+
+  build:
+    needs: detect
+    if: needs.detect.outputs.has_changes == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.detect.outputs.matrix) }}
+    steps:
+      - name: Checkout pipeline scripts
+        uses: actions/checkout@v4
+        with:
+          path: pipeline
+
+      - name: Checkout upstream ${{ matrix.upstream }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.upstream }}
+          ref: ${{ matrix.sha }}
+          submodules: ${{ matrix.submodules && 'recursive' || 'false' }}
+          path: upstream
+
+      - name: Install Linux packaging tools (ldid, dpkg-deb, xz)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends dpkg xz-utils curl build-essential pkg-config libplist-dev libssl-dev git
+          if ! command -v ldid >/dev/null 2>&1; then
+            tmpdir="$(mktemp -d)"
+            git clone --depth 1 https://github.com/ProcursusTeam/ldid.git "$tmpdir/ldid"
+            make -C "$tmpdir/ldid" -j"$(nproc)"
+            sudo install -m 0755 "$tmpdir/ldid/ldid" /usr/local/bin/ldid
+            rm -rf "$tmpdir"
+          fi
+          ldid 2>&1 | head -n 3 || true
+
+      - name: Pre-build patch and read build parameters (${{ matrix.id }})
+        id: cfg
+        run: |
+          set -euo pipefail
+          python3 pipeline/scripts/patch-project.py \
+            --manifest pipeline/apps.json \
+            --app-id "${{ matrix.id }}" \
+            --source-dir "$GITHUB_WORKSPACE/upstream"
+
+          python3 - pipeline/apps.json "${{ matrix.id }}" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, sys
+          m = json.load(open(sys.argv[1], encoding="utf-8"))
+          for app in m["apps"]:
+              if app["id"] == sys.argv[2]:
+                  ws = app.get("workspace", "")
+                  proj = app.get("project", "")
+                  scheme = app["scheme"]
+                  if ws:
+                      print(f"container_flag=-workspace '/work/workspace/{ws}'")
+                  elif proj:
+                      print(f"container_flag=-project '/work/workspace/{proj}'")
+                  else:
+                      raise SystemExit("missing workspace/project")
+                  print(f"scheme={scheme}")
+                  sys.exit(0)
+          raise SystemExit("app not found")
+          PY
+
+      - name: Build unsigned iOS Release archive via Xcode 27.3 on ARM64 Linux
+        id: guest
+        uses: owngoal-dev/xcodebuild-linux-action-arm64@v1
+        with:
+          toolchain-mode: release
+          toolchain-repo: owngoal-dev/xcodebuild-linux-action-arm64
+          toolchain-tag: toolchain-xcode-27.3
+          toolchain-asset: xcode-27.3-trimmed.tar.zst
+          toolchain-extras-asset: ${{ matrix.needs_metal && 'xcode-27.3-metal.tar.zst' || '' }}
+          enable-network: "true"
+          prepare-swiftpm: "true"
+          project-dir: "${{ github.workspace }}/upstream"
+          timeout: "4200"
+          command: >-
+            set -euo pipefail;
+            git config --global --add safe.directory '*' || true;
+            mkdir -p /work/workspace/.lakr-build /work/DerivedData;
+            SP_FLAG="";
+            if [ -f /work/SourcePackages/workspace-state.json ]; then
+              SP_FLAG="-clonedSourcePackagesDirPath /work/SourcePackages";
+            fi;
+            xcodebuild
+            ${{ steps.cfg.outputs.container_flag }}
+            -scheme "${{ steps.cfg.outputs.scheme }}"
+            -configuration Release
+            -destination "generic/platform=iOS"
+            -archivePath "/work/workspace/.lakr-build/${{ matrix.id }}.xcarchive"
+            -derivedDataPath "/work/DerivedData"
+            $SP_FLAG
+            -skipMacroValidation
+            -skipPackagePluginValidation
+            archive
+            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_REQUIRED=NO
+            CODE_SIGN_IDENTITY=""
+            DEVELOPMENT_TEAM=""
+            PROVISIONING_PROFILE_SPECIFIER=""
+
+      - name: Unmount guest workspace
+        if: always() && steps.guest.outputs.cleanup != ''
+        env:
+          CLEANUP: ${{ steps.guest.outputs.cleanup }}
+        run: bash "$CLEANUP"
+
+      - name: Rewrite bundle ID, sanitize sandboxed entitlements, sign, and package IPA + DEB
+        run: |
+          set -euo pipefail
+          APP_BUNDLE="$(find "$GITHUB_WORKSPACE/upstream/.lakr-build/${{ matrix.id }}.xcarchive/Products/Applications" -maxdepth 1 -name '*.app' -print -quit)"
+          test -d "$APP_BUNDLE"
+
+          python3 pipeline/scripts/rewrite-and-sign.py \
+            --manifest pipeline/apps.json \
+            --app-id "${{ matrix.id }}" \
+            --source-dir "$GITHUB_WORKSPACE/upstream" \
+            --input-app "$APP_BUNDLE" \
+            --output-app "$GITHUB_WORKSPACE/build/signed/$(basename "$APP_BUNDLE")" \
+            --metadata-out "$GITHUB_WORKSPACE/build/sign-meta.json"
+
+          python3 pipeline/scripts/package-ipa-deb.py \
+            --manifest pipeline/apps.json \
+            --app-id "${{ matrix.id }}" \
+            --signed-app "$GITHUB_WORKSPACE/build/signed/$(basename "$APP_BUNDLE")" \
+            --sign-meta "$GITHUB_WORKSPACE/build/sign-meta.json" \
+            --output-dir "$GITHUB_WORKSPACE/dist/${{ matrix.id }}" \
+            --upstream-sha "${{ matrix.sha }}" \
+            --upstream-ref "${{ matrix.ref }}"
+
+          python3 - "$GITHUB_WORKSPACE/dist/${{ matrix.id }}/${{ matrix.id }}.meta.json" "${{ matrix.pipeline_digest }}" <<'PY'
+          import json, pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          d = json.loads(p.read_text(encoding="utf-8"))
+          d["pipeline_digest"] = sys.argv[2]
+          p.write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Upload packaged app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pkg-${{ matrix.id }}
+          path: dist/${{ matrix.id }}
+          if-no-files-found: error
+          retention-days: 3
+
+  publish-storage:
+    needs: [detect, build]
+    if: needs.detect.outputs.has_changes == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download built app artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Upload packages to storage release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/publish-storage.py \
+            --manifest apps.json \
+            --artifacts-dir artifacts
+
+  build-pages:
+    needs: [detect, publish-storage]
+    if: always() && needs.detect.outputs.has_changes == 'true' && needs.publish-storage.result == 'success'
+    runs-on: ubuntu-24.04
+    outputs:
+      release_sha256: ${{ steps.checksums.outputs.release }}
+      packages_sha256: ${{ steps.checksums.outputs.packages }}
+      packages_xz_sha256: ${{ steps.checksums.outputs.packages_xz }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install APT index tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends apt-utils xz-utils dpkg
+
+      - name: Build APT repository from storage release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/build-apt-repo.py \
+            --manifest apps.json \
+            --output-dir _site
+
+      - name: Record index checksums
+        id: checksums
+        run: |
+          for name in Release Packages Packages.xz; do
+            key="$(echo "$name" | tr '[:upper:].' '[:lower:]_')"
+            echo "$key=$(sha256sum "_site/$name" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          done
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy-pages:
+    needs: build-pages
+    runs-on: ubuntu-24.04
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  verify-pages:
+    needs: [build-pages, deploy-pages]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify served APT indexes match this build
+        env:
+          REPOSITORY_URL: ${{ needs.deploy-pages.outputs.page_url }}
+          EXPECTED_RELEASE: ${{ needs.build-pages.outputs.release_sha256 }}
+          EXPECTED_PACKAGES: ${{ needs.build-pages.outputs.packages_sha256 }}
+          EXPECTED_PACKAGES_XZ: ${{ needs.build-pages.outputs.packages_xz_sha256 }}
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          base="${REPOSITORY_URL%/}"
+          check_file() {
+            curl -fsSL "$base/$1" -o "$tmp/$1" || return 1
+            [[ "$(sha256sum "$tmp/$1" | cut -d' ' -f1)" == "$2" ]]
+          }
+          for attempt in $(seq 1 40); do
+            if check_file Release "$EXPECTED_RELEASE" \
+              && check_file Packages "$EXPECTED_PACKAGES" \
+              && check_file Packages.xz "$EXPECTED_PACKAGES_XZ"; then
+              echo "Verified served APT repository at $base"
+              exit 0
+            fi
+            echo "Waiting for GitHub Pages CDN propagation (attempt $attempt/40)..."
+            sleep 20
+          done
+          echo "Timed out waiting for Pages CDN to serve updated APT indexes" >&2
+          exit 1

@@ -1,0 +1,149 @@
+{
+  "repository": {
+    "owner": "owngoal-dev",
+    "name": "lakr-apps",
+    "origin": "OwnGoal Studio",
+    "label": "Lakr Apps (OwnGoal)",
+    "codename": "lakr-apps",
+    "suite": "stable",
+    "description": "Sandboxed iOS builds of Lakr233 apps packaged for rootless and roothide bootstraps.",
+    "maintainer": "OwnGoal Studio <not-gonna-reply@owngoal.dev>",
+    "storage_tag": "storage",
+    "bundle_id_prefix": "owngoal.",
+    "architectures": [
+      "iphoneos-arm64e",
+      "iphoneos-arm64"
+    ],
+    "keep_versions": 2
+  },
+  "defaults": {
+    "strip_app_clips": true,
+    "entitlements": {
+      "strip_prefixes": [
+        "com.apple.security.hardened-process"
+      ],
+      "strip_keys": [
+        "aps-environment",
+        "com.apple.developer.aps-environment",
+        "com.apple.developer.icloud-container-environment",
+        "com.apple.developer.icloud-container-identifiers",
+        "com.apple.developer.icloud-services",
+        "com.apple.developer.ubiquity-container-identifiers",
+        "com.apple.developer.associated-appclip-app-identifiers",
+        "com.apple.developer.parent-application-identifiers"
+      ]
+    }
+  },
+  "apps": [
+    {
+      "id": "flowdown",
+      "name": "FlowDown",
+      "upstream": "Lakr233/FlowDown",
+      "track": "default_branch",
+      "submodules": true,
+      "needs_metal": true,
+      "workspace": "FlowDown.xcworkspace",
+      "scheme": "FlowDown",
+      "original_bundle_id": "wiki.qaq.flow",
+      "package_id": "owngoal.wiki.qaq.flow",
+      "min_ios": "17.0",
+      "section": "Applications",
+      "author": "Lakr233",
+      "homepage": "https://github.com/Lakr233/FlowDown",
+      "summary": "Blazing fast and smooth client for using AI/LLM",
+      "description": "Sandboxed iOS build of FlowDown with owngoal. bundle identifier prefix, isolated app container and app group, and extended memory entitlements for local inference.",
+      "entitlements": {
+        "app": "FlowDown/Resources/Entitlements/Entitlements-iOS.entitlements",
+        "plugins": {
+          "FlowDownFileProvider.appex": "FlowDownFileProvider/Entitlements.entitlements",
+          "FlowDownTranslationProvider.appex": "FlowDownTranslationProvider/Entitlements.entitlements"
+        },
+        "app_group_rewrite": {
+          "group.wiki.qaq": "group.owngoal.wiki.qaq"
+        },
+        "required_keys": [
+          "com.apple.developer.kernel.extended-virtual-addressing",
+          "com.apple.developer.kernel.increased-memory-limit",
+          "com.apple.security.application-groups"
+        ]
+      }
+    },
+    {
+      "id": "museamp",
+      "name": "MuseAmp",
+      "upstream": "Lakr233/MuseAmp",
+      "track": "default_branch",
+      "submodules": false,
+      "needs_metal": false,
+      "workspace": "MuseAmp.xcworkspace",
+      "scheme": "MuseAmp",
+      "original_bundle_id": "wiki.qaq.muse.amp",
+      "package_id": "owngoal.wiki.qaq.muse.amp",
+      "min_ios": "16.0",
+      "section": "Applications",
+      "author": "Lakr233",
+      "homepage": "https://github.com/Lakr233/MuseAmp",
+      "summary": "Native music player for iOS with Subsonic and CarPlay support",
+      "description": "Sandboxed iOS build of MuseAmp with owngoal. bundle identifier prefix, isolated app container, and CarPlay audio entitlement.",
+      "entitlements": {
+        "app": "MuseAmp/Resources/MuseAmp.entitlements",
+        "plugins": {},
+        "app_group_rewrite": {},
+        "required_keys": [
+          "com.apple.developer.carplay-audio"
+        ]
+      }
+    },
+    {
+      "id": "kimis",
+      "name": "Kimis",
+      "upstream": "Lakr233/Kimis",
+      "track": "default_branch",
+      "submodules": false,
+      "needs_metal": false,
+      "workspace": "Kimis.xcworkspace",
+      "scheme": "Kimis",
+      "original_bundle_id": "as.wiki.qaq.kimis",
+      "package_id": "owngoal.as.wiki.qaq.kimis",
+      "min_ios": "16.0",
+      "section": "Applications",
+      "author": "Lakr233",
+      "homepage": "https://github.com/Lakr233/Kimis",
+      "summary": "Pure UIKit Misskey client for iOS",
+      "description": "Sandboxed iOS build of Kimis with owngoal. bundle identifier prefix, isolated app container, and Keychain access.",
+      "entitlements": {
+        "app": "Kimis/Kimis.entitlements",
+        "plugins": {},
+        "app_group_rewrite": {},
+        "required_keys": []
+      }
+    },
+    {
+      "id": "cenfc",
+      "name": "CENFC",
+      "upstream": "Lakr233/CoreExtendedNFC",
+      "track": "default_branch",
+      "submodules": false,
+      "needs_metal": false,
+      "workspace": "Example/CENFC.xcworkspace",
+      "scheme": "CENFC",
+      "prebuild_cmd": "./Scripts/generate-build-info.sh Example",
+      "original_bundle_id": "wiki.qaq.nfc.app",
+      "package_id": "owngoal.wiki.qaq.nfc.app",
+      "min_ios": "16.0",
+      "section": "Applications",
+      "author": "Lakr233",
+      "homepage": "https://github.com/Lakr233/CoreExtendedNFC",
+      "summary": "CoreExtendedNFC companion app for reading and inspecting NFC tags",
+      "description": "Sandboxed iOS build of CENFC with owngoal. bundle identifier prefix, isolated app container, and CoreNFC TAG/PACE reader entitlements.",
+      "entitlements": {
+        "app": "Example/CENFC/Resources/Entitlements.entitlements",
+        "plugins": {},
+        "app_group_rewrite": {},
+        "required_keys": [
+          "com.apple.developer.nfc.readersession.formats"
+        ]
+      }
+    }
+  ]
+}
