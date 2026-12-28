@@ -184,6 +184,7 @@ def make_index_html(repo_cfg: dict, apps: list[dict], metas: dict[str, dict], pa
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{title}</title>
+  <link rel="icon" type="image/png" href="CydiaIcon.png" />
   <style>
     :root {{ color-scheme: light dark; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }}
     body {{ max-width: 780px; margin: 40px auto; padding: 0 20px; line-height: 1.5; }}
@@ -369,6 +370,9 @@ def main() -> int:
             make_index_html(repo_cfg, manifest["apps"], metas, pages_url),
             encoding="utf-8",
         )
+        icon_url = repo_cfg.get("icon_url", "").strip()
+        if icon_url:
+            download_file(icon_url, site_dir / "CydiaIcon.png", None)
         (site_dir / ".nojekyll").write_text("", encoding="utf-8")
 
         out_dir = args.output_dir.resolve()

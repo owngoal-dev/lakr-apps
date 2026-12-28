@@ -9,6 +9,7 @@
     "description": "Sandboxed iOS builds of Lakr233 apps packaged for rootless and roothide bootstraps.",
     "maintainer": "OwnGoal Studio <not-gonna-reply@owngoal.dev>",
     "storage_tag": "storage",
+    "icon_url": "https://github.com/Lakr233.png?size=256",
     "bundle_id_prefix": "owngoal.",
     "architectures": [
       "iphoneos-arm64e",
