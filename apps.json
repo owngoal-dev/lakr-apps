@@ -127,7 +127,7 @@
       "needs_metal": false,
       "workspace": "Example/CENFC.xcworkspace",
       "scheme": "CENFC",
-      "prebuild_cmd": "./Scripts/generate-build-info.sh Example",
+      "prebuild_cmd": "bash ./Scripts/generate-build-info.sh Example",
       "original_bundle_id": "wiki.qaq.nfc.app",
       "package_id": "owngoal.wiki.qaq.nfc.app",
       "min_ios": "16.0",
